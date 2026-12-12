@@ -56,4 +56,8 @@ A version lower than or equal to the one installed is never offered as an update
 2. Compute the asset's SHA-256 (`shasum -a 256 lifeos-plugin.zip`).
 3. Open a pull request adding your entry to `index.json`.
 
+## CI
+
+`index.schema.json` describes `index.json`. The `validate` workflow (`.github/workflows/validate.yml`) runs `scripts/check-index.mjs` on every pull request that changes the index. For each changed entry it downloads `lifeos-plugin.zip` from the entry's repo and tag, checks the SHA-256 against `sha256`, runs `lifeos plugin validate` on the unpacked package, and for an adapter checks that the entry pins the exact command line and the SHA-256 of every file under `adapter/`. A bad asset hash, an adapter with no pinned command, or an adapter file that differs from its pin fails the check. The workflow needs a `LIFEOS_READ_TOKEN` repository secret (read access to the lifeOS repository, which holds the validator). Run the checker's own tests with `node --test "test/*.test.mjs"`.
+
 Pull requests are merged only after review. A plugin that runs a program is read line by line before it is listed.

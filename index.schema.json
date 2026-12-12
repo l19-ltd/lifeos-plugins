@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lifeOS plugin index",
+  "type": "object",
+  "required": ["schema", "plugins"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "plugins": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "line": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\r\\n]+$" },
+    "entry": {
+      "type": "object",
+      "required": ["id", "repo", "version", "tag", "sha256", "category", "name", "description", "minAppVersion", "permissions"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+        "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+        "tag": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "category": { "enum": ["plugin", "skill"] },
+        "name": { "$ref": "#/$defs/line" },
+        "description": { "$ref": "#/$defs/line" },
+        "minAppVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+        "permissions": { "$ref": "#/$defs/line" },
+        "adapter": {
+          "type": "object",
+          "required": ["command", "files"],
+          "additionalProperties": false,
+          "properties": {
+            "command": { "type": "array", "minItems": 2, "items": { "type": "string" } },
+            "files": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^adapter/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$" },
+              "additionalProperties": { "$ref": "#/$defs/sha256" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

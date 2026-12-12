@@ -1,0 +1,46 @@
+name: validate
+
+on:
+  pull_request:
+    paths:
+      - index.json
+      - index.schema.json
+      - scripts/**
+      - test/**
+      - .github/workflows/validate.yml
+
+permissions:
+  contents: read
+
+jobs:
+  checker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "test/*.test.mjs"
+
+  entries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # lifeos plugin validate is the validator in the lifeOS repository (private).
+      # LIFEOS_READ_TOKEN is a read-only token for it, set by a maintainer.
+      - uses: actions/checkout@v4
+        with:
+          repository: l19-ltd/LifeOS
+          token: ${{ secrets.LIFEOS_READ_TOKEN }}
+          path: .lifeos
+      - run: npm ci
+        working-directory: .lifeos
+      - name: Check changed entries
+        env:
+          LIFEOS_DB: ${{ runner.temp }}/ws/lifeos.db
+        run: node scripts/check-index.mjs --base "origin/${{ github.base_ref }}" --lifeos "node --import tsx .lifeos/src/cli/cli.ts"
