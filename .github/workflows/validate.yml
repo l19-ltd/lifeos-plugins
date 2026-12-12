@@ -24,6 +24,8 @@ jobs:
 
   entries:
     runs-on: ubuntu-latest
+    env:
+      HAS_LIFEOS_TOKEN: ${{ secrets.LIFEOS_READ_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,14 +35,21 @@ jobs:
           node-version: 22
       # lifeos plugin validate is the validator in the lifeOS repository (private).
       # LIFEOS_READ_TOKEN is a read-only token for it, set by a maintainer.
+      # Without it (unset, or a fork PR) the LifeOS-dependent steps are skipped.
+      - name: Note missing token
+        if: env.HAS_LIFEOS_TOKEN != 'true'
+        run: echo "::warning::LIFEOS_READ_TOKEN is not available; skipping LifeOS entry validation"
       - uses: actions/checkout@v4
+        if: env.HAS_LIFEOS_TOKEN == 'true'
         with:
           repository: l19-ltd/LifeOS
           token: ${{ secrets.LIFEOS_READ_TOKEN }}
           path: .lifeos
       - run: npm ci
+        if: env.HAS_LIFEOS_TOKEN == 'true'
         working-directory: .lifeos
       - name: Check changed entries
+        if: env.HAS_LIFEOS_TOKEN == 'true'
         env:
           LIFEOS_DB: ${{ runner.temp }}/ws/lifeos.db
         run: node scripts/check-index.mjs --base "origin/${{ github.base_ref }}" --lifeos "node --import tsx .lifeos/src/cli/cli.ts"
