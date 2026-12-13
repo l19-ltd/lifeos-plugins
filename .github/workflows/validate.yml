@@ -1,0 +1,66 @@
+name: validate
+
+on:
+  pull_request:
+    paths:
+      - index.json
+      - index.schema.json
+      - scripts/**
+      - test/**
+      - .github/workflows/validate.yml
+
+permissions:
+  contents: read
+
+jobs:
+  checker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "test/*.test.mjs"
+
+  entries:
+    runs-on: ubuntu-latest
+    env:
+      HAS_LIFEOS_TOKEN: ${{ secrets.LIFEOS_READ_TOKEN != '' }}
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Schema and shape checks need no token and no network, so they always run.
+      - name: Check index.json shape and schema
+        id: shape
+        run: node scripts/check-index.mjs --base "origin/$BASE_REF" --shape-only
+      # Changed entries need the validator from the private LifeOS repository.
+      # Without LIFEOS_READ_TOKEN (unset, or a fork PR) a changed entry fails here.
+      - name: Require the token when entries changed
+        if: steps.shape.outputs.changed != '0' && env.HAS_LIFEOS_TOKEN != 'true'
+        run: |
+          echo "::error::LIFEOS_READ_TOKEN is not available, so the changed entries cannot be validated"
+          exit 1
+      # The token is used for this checkout only and is not kept on disk.
+      - uses: actions/checkout@v4
+        if: steps.shape.outputs.changed != '0'
+        with:
+          repository: l19-ltd/LifeOS
+          token: ${{ secrets.LIFEOS_READ_TOKEN }}
+          path: .lifeos
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        if: steps.shape.outputs.changed != '0'
+        working-directory: .lifeos
+      - name: Check changed entries
+        if: steps.shape.outputs.changed != '0'
+        env:
+          LIFEOS_DB: ${{ runner.temp }}/ws/lifeos.db
+        run: node scripts/check-index.mjs --base "origin/$BASE_REF" --lifeos "node --import tsx .lifeos/src/cli/cli.ts"
