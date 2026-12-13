@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkEntry, checkShape } from "../scripts/check-index.mjs";
+import { checkEntry, checkSchema, checkShape } from "../scripts/check-index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lifeos = [process.execPath, join(here, "fake-lifeos.mjs")];
@@ -86,4 +86,104 @@ test("refuses an adapter whose command file differs from its pinned hash", async
   const p = pin(adapterFiles);
   p.files["adapter/sync.py"] = sha("something else");
   assert.match(await run(entry("synced", zipFor("synced"), { adapter: p })), /adapter\/sync\.py differs from its pinned hash/);
+});
+
+/** Build a zip from raw members: { name, data, link }. A link member is stored as a symlink to `data`. */
+function rawZip(name, members) {
+  const out = join(tmp, `${name}.zip`);
+  const py = "import sys,json,zipfile\nout=sys.argv[1]\nz=zipfile.ZipFile(out,'w')\nfor m in json.loads(sys.argv[2]):\n  i=zipfile.ZipInfo(m['name'])\n  i.external_attr=(0o120777 if m.get('link') else 0o100644)<<16\n  z.writestr(i,m['data'])\nz.close()";
+  execFileSync("python3", ["-I", "-c", py, out, JSON.stringify(members)]);
+  const zip = readFileSync(out);
+  assets.set(`/acme/${name}/releases/download/v1.0.0/lifeos-plugin.zip`, zip);
+  return zip;
+}
+const manifestOf = (id) => ({ name: "plugin.manifest.json", data: JSON.stringify({ id, version: "1.0.0", dataAdapter: { interpreter: "python3", cmd: "adapter/sync.py" } }) });
+const baseMembers = [manifestOf("synced"), { name: "adapter/sync.py", data: "print('[]')\n" }];
+const pinFor = (members) => ({ command: ["python3", "adapter/sync.py"], files: Object.fromEntries(members.filter((m) => m.name.startsWith("adapter/") && !m.link).map((m) => [m.name, sha(m.data)])) });
+const withExtra = (name, extra) => entry("synced", rawZip(name, [...baseMembers, ...extra]), { repo: `acme/${name}`, adapter: pinFor(baseMembers) });
+
+test("refuses an extra file in the package that the entry does not pin", async () => {
+  assert.match(await run(withExtra("extra", [{ name: "adapter/extra.py", data: "evil()\n" }])), /adapter\/extra\.py is in the package but not pinned/);
+});
+
+test("refuses a pinned file that is missing from the package", async () => {
+  const p = pin(adapterFiles);
+  p.files["adapter/gone.py"] = sha("gone");
+  assert.match(await run(entry("synced", zipFor("synced"), { adapter: p })), /pinned file adapter\/gone\.py is not in the package/);
+});
+
+test("refuses a pinned command that differs from the package command", async () => {
+  const p = pin(adapterFiles);
+  p.command = ["python3", "adapter/helper.py"];
+  assert.match(await run(entry("synced", zipFor("synced"), { adapter: p })), /pinned command .* differs from the package command/);
+});
+
+test("refuses a command whose file is not among the pinned files", () => {
+  const p = pin(adapterFiles);
+  delete p.files["adapter/sync.py"];
+  assert.match(checkShape({ schema: 1, plugins: [entry("synced", zipFor("synced"), { adapter: p })] }), /not among the pinned files/);
+});
+
+test("refuses an id or version that differs from the package", async () => {
+  assert.match(await run(entry("plain", zipFor("plain"), { version: "2.0.0" })), /package version is 1\.0\.0, the entry says 2\.0\.0/);
+  assert.match(await run(entry("other", zipFor("plain"), { repo: "acme/plain" })), /the package id is plain/);
+});
+
+test("refuses an entry that pins an adapter when the package has none", async () => {
+  assert.match(await run(entry("plain", zipFor("plain"), { adapter: pin(adapterFiles) })), /pins an adapter but the package has none/);
+});
+
+test("refuses a nested file under adapter/ that is not pinned", async () => {
+  assert.match(await run(withExtra("nested", [{ name: "adapter/lib/deep.py", data: "x=1\n" }])), /adapter\/lib\/deep\.py is in the package but not pinned/);
+});
+
+test("accepts a nested file under adapter/ when it is pinned", async () => {
+  const members = [...baseMembers, { name: "adapter/lib/deep.py", data: "x=1\n" }];
+  assert.equal(await run(entry("synced", rawZip("nestedok", members), { repo: "acme/nestedok", adapter: pinFor(members) })), null);
+});
+
+test("refuses a dotfile under adapter/ that is not pinned", async () => {
+  assert.match(await run(withExtra("dot", [{ name: "adapter/.hidden", data: "x" }])), /adapter\/\.hidden is in the package but not pinned/);
+});
+
+test("refuses zip entries with .. or an absolute name", async () => {
+  assert.match(await run(withExtra("slip", [{ name: "../escape.txt", data: "x" }])), /refused the zip: name "\.\.\/escape\.txt" contains \.\./);
+  assert.match(await run(withExtra("slip2", [{ name: "adapter/../../escape.txt", data: "x" }])), /refused the zip/);
+  assert.match(await run(withExtra("abs", [{ name: "/tmp/escape.txt", data: "x" }])), /refused the zip: absolute name/);
+});
+
+test("refuses a symlink in the package", async () => {
+  assert.match(await run(withExtra("link", [{ name: "adapter/x", data: "/etc/passwd", link: true }])), /adapter\/x is a symlink/);
+  assert.match(await run(withExtra("link2", [{ name: "notes", data: "/etc/passwd", link: true }])), /notes is a symlink/);
+});
+
+test("checkSchema applies index.schema.json", () => {
+  const schema = JSON.parse(readFileSync(join(here, "..", "index.schema.json"), "utf8"));
+  const good = entry("plain", zipFor("plain"));
+  assert.equal(checkSchema({ schema: 1, plugins: [good] }, schema), null);
+  assert.equal(checkSchema({ schema: 1, plugins: [] }, schema), null);
+  assert.match(checkSchema({ schema: 1, plugins: [{ ...good, id: "Bad Id" }] }, schema), /\.id: does not match/);
+  assert.match(checkSchema({ schema: 1, plugins: [{ ...good, version: "1.0" }] }, schema), /\.version: does not match/);
+  assert.match(checkSchema({ schema: 1, plugins: [{ ...good, extra: 1 }] }, schema), /unknown key extra/);
+  assert.match(checkSchema({ schema: 1, plugins: [{ ...good, category: "tool" }] }, schema), /\.category: must be one of/);
+  const noMin = { ...good };
+  delete noMin.minAppVersion;
+  assert.match(checkSchema({ schema: 1, plugins: [noMin] }, schema), /missing minAppVersion/);
+});
+
+test("--shape-only needs no token or network, fails on a bad index and reports the changed count", () => {
+  const script = join(here, "..", "scripts", "check-index.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "shape-only-"));
+  try {
+    const idx = join(dir, "index.json");
+    const outFile = join(dir, "out");
+    const env = { ...process.env, GITHUB_OUTPUT: outFile };
+    writeFileSync(idx, JSON.stringify({ schema: 1, plugins: [] }));
+    execFileSync(process.execPath, [script, "--shape-only", "--index", idx], { env, stdio: "pipe" });
+    assert.match(readFileSync(outFile, "utf8"), /^changed=0$/m);
+    writeFileSync(idx, JSON.stringify({ schema: 1, plugins: [{ ...entry("plain", zipFor("plain")), sha256: "xyz" }] }));
+    assert.throws(() => execFileSync(process.execPath, [script, "--shape-only", "--index", idx], { env, stdio: "pipe" }), /Command failed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

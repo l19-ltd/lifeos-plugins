@@ -58,6 +58,12 @@ A version lower than or equal to the one installed is never offered as an update
 
 ## CI
 
-`index.schema.json` describes `index.json`. The `validate` workflow (`.github/workflows/validate.yml`) runs `scripts/check-index.mjs` on every pull request that changes the index. For each changed entry it downloads `lifeos-plugin.zip` from the entry's repo and tag, checks the SHA-256 against `sha256`, runs `lifeos plugin validate` on the unpacked package, and for an adapter checks that the entry pins the exact command line and the SHA-256 of every file under `adapter/`. A bad asset hash, an adapter with no pinned command, or an adapter file that differs from its pin fails the check. The workflow needs a `LIFEOS_READ_TOKEN` repository secret (read access to the lifeOS repository, which holds the validator). Run the checker's own tests with `node --test "test/*.test.mjs"`.
+`index.schema.json` describes `index.json`. The `validate` workflow (`.github/workflows/validate.yml`) runs `scripts/check-index.mjs` on every pull request that changes the index. For each changed entry it downloads `lifeos-plugin.zip` from the entry's repo and tag, checks the SHA-256 against `sha256`, runs `lifeos plugin validate` on the unpacked package, and for an adapter checks that the entry pins the exact command line and the SHA-256 of every file under `adapter/`. A bad asset hash, an adapter with no pinned command, or an adapter file that differs from its pin fails the check. The checker walks the extracted `adapter/` tree itself, recursively, and compares every file to `adapter.files`, so an unpinned file fails even if the validator does not report it. It refuses zip entries with absolute names or `..`, and any symlink in the package.
+
+The schema and shape checks of `index.json` run first and need no token. Validating a changed entry needs a `LIFEOS_READ_TOKEN` repository secret (read access to the lifeOS repository, which holds the validator). If an entry changed and the secret is missing, the check fails; it does not pass with a warning. Pull requests from forks do not receive the secret, so a fork PR that changes an entry fails the check, and a maintainer has to re-open the change from a branch in this repository. With no changed entries, the check passes after the schema and shape checks.
+
+Only entries that are new or changed in the pull request are re-checked. An unchanged entry whose upstream tag has since moved or been deleted is not re-checked by this workflow; the SHA-256 pin is what lifeOS verifies at install time.
+
+Run the checker's own tests with `node --test "test/*.test.mjs"`.
 
 Pull requests are merged only after review. A plugin that runs a program is read line by line before it is listed.
