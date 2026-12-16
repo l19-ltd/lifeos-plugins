@@ -29,9 +29,10 @@ function zipOf(name, files) {
   return readFileSync(out);
 }
 
-const plain = { "plugin.manifest.json": JSON.stringify({ id: "plain", version: "1.0.0" }) };
+const plain = { "plugin.manifest.json": JSON.stringify({ id: "plain", version: "1.0.0", name: "plain" }) };
+const nameless = { "plugin.manifest.json": JSON.stringify({ id: "plain", version: "1.0.0" }) };
 const adapterFiles = {
-  "plugin.manifest.json": JSON.stringify({ id: "synced", version: "1.0.0", dataAdapter: { interpreter: "python3", cmd: "adapter/sync.py" } }),
+  "plugin.manifest.json": JSON.stringify({ id: "synced", version: "1.0.0", name: "synced", dataAdapter: { interpreter: "python3", cmd: "adapter/sync.py" } }),
   "adapter/sync.py": "print('[]')\n",
   "adapter/helper.py": "X = 1\n",
 };
@@ -45,6 +46,7 @@ const pin = (files) => ({ command: ["python3", "adapter/sync.py"], files: Object
 before(async () => {
   tmp = mkdtempSync(join(tmpdir(), "check-index-test-"));
   assets.set("/acme/plain/releases/download/v1.0.0/lifeos-plugin.zip", zipOf("plain", plain));
+  assets.set("/acme/nameless/releases/download/v1.0.0/lifeos-plugin.zip", zipOf("nameless", nameless));
   assets.set("/acme/synced/releases/download/v1.0.0/lifeos-plugin.zip", zipOf("synced", adapterFiles));
   server = createServer((req, res) => {
     const body = assets.get(req.url);
@@ -60,8 +62,13 @@ after(() => { server.close(); rmSync(tmp, { recursive: true, force: true }); });
 const run = (e) => checkEntry(e, { lifeos, assetBase });
 const zipFor = (id) => assets.get(`/acme/${id}/releases/download/v1.0.0/lifeos-plugin.zip`);
 
-test("a good entry passes", async () => {
+test("a plain package with a manifest name passes", async () => {
   assert.equal(await run(entry("plain", zipFor("plain"))), null);
+});
+
+test("the index name cannot replace a missing manifest name", async () => {
+  const e = entry("plain", zipFor("nameless"), { repo: "acme/nameless" });
+  assert.match(await run(e), /lifeos plugin validate refused the package: .*manifest name/i);
 });
 
 test("a good adapter entry with its command and files pinned passes", async () => {
@@ -97,7 +104,7 @@ function rawZip(name, members) {
   assets.set(`/acme/${name}/releases/download/v1.0.0/lifeos-plugin.zip`, zip);
   return zip;
 }
-const manifestOf = (id) => ({ name: "plugin.manifest.json", data: JSON.stringify({ id, version: "1.0.0", dataAdapter: { interpreter: "python3", cmd: "adapter/sync.py" } }) });
+const manifestOf = (id) => ({ name: "plugin.manifest.json", data: JSON.stringify({ id, version: "1.0.0", name: id, dataAdapter: { interpreter: "python3", cmd: "adapter/sync.py" } }) });
 const baseMembers = [manifestOf("synced"), { name: "adapter/sync.py", data: "print('[]')\n" }];
 const pinFor = (members) => ({ command: ["python3", "adapter/sync.py"], files: Object.fromEntries(members.filter((m) => m.name.startsWith("adapter/") && !m.link).map((m) => [m.name, sha(m.data)])) });
 const withExtra = (name, extra) => entry("synced", rawZip(name, [...baseMembers, ...extra]), { repo: `acme/${name}`, adapter: pinFor(baseMembers) });
